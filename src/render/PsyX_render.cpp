@@ -1191,6 +1191,77 @@ void GR_SetupClipMode(const RECT16* rect, int enable)
 #endif
 }
 
+// flips what is already on screen inside 'rect' left to right
+void GR_FlipScreenRect(const RECT16* rect)
+{
+#if USE_OPENGL
+	static GLuint fbo = 0;
+	static GLuint colorBuffer = 0;
+	static int bufferW = 0;
+	static int bufferH = 0;
+
+	// must match the mapping in GR_SetupClipMode
+#if USE_PGXP
+	const float emuScreenAspect = 1.0f / (PSX_SCREEN_ASPECT * (float)g_windowWidth / (float)g_windowHeight);
+#else
+	const float emuScreenAspect = 1.0f;
+#endif
+
+	const float psxScreenWInv = 1.0f / (float)activeDispEnv.disp.w;
+	const float psxScreenHInv = 1.0f / (float)activeDispEnv.disp.h;
+
+	float clipRectX = (float)(rect->x - activeDispEnv.disp.x) * psxScreenWInv;
+	const float clipRectY = (float)(rect->y - activeDispEnv.disp.y) * psxScreenHInv;
+	const float clipRectW = (float)(rect->w) * psxScreenWInv * emuScreenAspect;
+	const float clipRectH = (float)(rect->h) * psxScreenHInv;
+
+	clipRectX = (clipRectX - 0.5f) * emuScreenAspect + 0.5f;
+
+	const float flipOffset = g_windowHeight - clipRectH * (float)g_windowHeight;
+
+	const int x = clipRectX * (float)g_windowWidth;
+	const int y = flipOffset - clipRectY * (float)g_windowHeight;
+	const int w = clipRectW * (float)g_windowWidth;
+	const int h = clipRectH * (float)g_windowHeight;
+
+	if (w <= 0 || h <= 0)
+		return;
+
+	if (!fbo)
+	{
+		glGenFramebuffers(1, &fbo);
+		glGenRenderbuffers(1, &colorBuffer);
+	}
+
+	if (w != bufferW || h != bufferH)
+	{
+		glBindRenderbuffer(GL_RENDERBUFFER, colorBuffer);
+		glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, w, h);
+		glBindRenderbuffer(GL_RENDERBUFFER, 0);
+
+		glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+		glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, colorBuffer);
+
+		bufferW = w;
+		bufferH = h;
+	}
+
+	// blits are clipped by the scissor test
+	GR_SetScissorState(0);
+
+	// copy out, then copy back reversed (source and destination can't overlap)
+	glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo);
+	glBlitFramebuffer(x, y, x + w, y + h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+
+	glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+	glBlitFramebuffer(0, 0, w, h, x + w, y, x, y + h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+#endif
+}
+
 void PsyX_GetPSXWidescreenMappedViewport(struct _RECT16* rect)
 {
 #if USE_PGXP
