@@ -1372,6 +1372,15 @@ void GR_SetTexture(TextureID texture, TexFormat texFormat)
 
 	if(bilinearFilterLoc != -1)
 		glUniform1i(bilinearFilterLoc, g_cfg_bilinearFiltering);
+
+	// RGBA textures are filtered by OpenGL, so apply the current setting here
+	// instead of keeping the one they were created with
+	if (texFormat == TF_32_BIT_RGBA)
+	{
+		const GLint filter = g_cfg_bilinearFiltering ? GL_LINEAR : GL_NEAREST;
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+	}
 #endif
 
 	g_lastBoundTexture = texture;
