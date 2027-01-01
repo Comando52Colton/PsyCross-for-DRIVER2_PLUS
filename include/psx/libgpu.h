@@ -910,6 +910,10 @@ extern void GetDrawEnv2(DR_ENV *p);
 */
 
 extern void SetPsyXTexture(DR_PSYX_TEX *p, uint grTextureId, int width, int height);
+
+// OR into code[1] after SetPsyXTexture to depth test semi-transparent prims
+// that use the texture (they don't write depth)
+#define PSYX_TEX_DEPTH_TEST		0x80000000
 extern void SetPsyXDebugMarker(DR_PSYX_DBGMARKER* p, const char* str);
 
 #ifdef _DEBUG

@@ -1831,6 +1831,24 @@ void GR_SetStencilMode(int drawPrim)
 #endif
 }
 
+// depth test without depth writes, for layers drawn on top of opaque geometry
+void GR_SetOverlayDepthTest(int enable)
+{
+	GR_EnableDepth(enable);
+
+#if USE_OPENGL
+	glDepthMask(enable ? GL_FALSE : GL_TRUE);
+
+	// pull the layer slightly forward so it doesn't z-fight with what's under it
+	if (enable)
+		glEnable(GL_POLYGON_OFFSET_FILL);
+	else
+		glDisable(GL_POLYGON_OFFSET_FILL);
+
+	glPolygonOffset(-1.0f, -2.0f);
+#endif
+}
+
 void GR_SetBlendMode(BlendMode blendMode)
 {
 	if (g_PreviousBlendMode == blendMode)

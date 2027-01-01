@@ -28,6 +28,7 @@ static const char* currentSplitDebugText = nullptr;
 TextureID overrideTexture = 0;
 int overrideTextureWidth = 0;
 int overrideTextureHeight = 0;
+static bool overrideDepthTest = false;
 
 int g_GPUDisabledState = 0;
 int g_DrawPrimMode = 0;
@@ -43,6 +44,7 @@ struct GPUDrawSplit
 	TextureID		textureId;
 
 	int				drawPrimMode;
+	bool			depthTest;
 
 	u_short			startVertex;
 	u_short			numVerts;
@@ -685,11 +687,14 @@ static void AddSplit(bool semiTrans, bool textured)
 		textureId = overrideTexture;
 	}
 
+	const bool depthTest = semiTrans && textured && overrideTexture != 0 && overrideDepthTest;
+
 	// FIXME: compare drawing environment too?
 	if (curSplit.blendMode == blendMode &&
 		curSplit.texFormat == texFormat &&
 		curSplit.textureId == textureId &&
 		curSplit.drawPrimMode == g_DrawPrimMode &&
+		curSplit.depthTest == depthTest &&
 		curSplit.drawenv.clip.x == activeDrawEnv.clip.x &&
 		curSplit.drawenv.clip.y == activeDrawEnv.clip.y &&
 		curSplit.drawenv.clip.w == activeDrawEnv.clip.w &&
@@ -713,6 +718,7 @@ static void AddSplit(bool semiTrans, bool textured)
 	split.texFormat = texFormat;
 	split.textureId = textureId;
 	split.drawPrimMode = g_DrawPrimMode;
+	split.depthTest = depthTest;
 	split.drawenv = activeDrawEnv;
 	split.dispenv = activeDispEnv;
 	split.debugText = currentSplitDebugText;
@@ -742,7 +748,13 @@ void DrawSplit(const GPUDrawSplit& split)
 
 	GR_SetBlendMode(split.blendMode);
 
+	if (split.depthTest)
+		GR_SetOverlayDepthTest(1);
+
 	GR_DrawTriangles(split.startVertex, split.numVerts / 3);
+
+	if (split.depthTest)
+		GR_SetOverlayDepthTest(0);
 
 	if (split.debugText)
 		GR_PopDebugLabel();
@@ -1514,6 +1526,7 @@ static int ProcessPsyXPrims(P_TAG* polyTag)
 		overrideTexture = psytex->code[0] & 0xFFFFFF;
 		overrideTextureWidth = psytex->code[1] & 0xFFF;
 		overrideTextureHeight = psytex->code[1] >> 16 & 0xFFF;
+		overrideDepthTest = (psytex->code[1] & PSYX_TEX_DEPTH_TEST) != 0;
 		return 2;
 	}
 	case 0x02:
