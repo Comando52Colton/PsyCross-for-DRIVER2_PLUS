@@ -11,6 +11,10 @@
 #include "platform.h"
 #include "util/crash_handler.h"
 
+#define STB_IMAGE_WRITE_STATIC
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "util/stb_image_write.h"
+
 #include "psx/libetc.h"
 #include "psx/libgte.h"
 #include "psx/libgpu.h"
@@ -26,6 +30,9 @@
 
 #ifdef _WIN32
 #include <pla.h>
+#include <direct.h>
+#else
+#include <sys/stat.h>
 #endif // _WIN32
 
 #ifdef __EMSCRIPTEN__
@@ -837,6 +844,115 @@ char PsyX_BeginScene()
 
 uint PsyX_CalcFPS();
 
+#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
+#define SCREENSHOT_FOLDER	"Screenshots"
+
+static int s_takeScreenshot = 0;
+
+struct ScreenshotData
+{
+	char fileName[64];
+	int width, height;
+	u_char pixels[1];	// RGB, as large as needed
+};
+
+static SDL_Thread* s_screenshotThread = NULL;
+
+static int SaveScreenshotThread(void* data)
+{
+	ScreenshotData* shot = (ScreenshotData*)data;
+
+	if (stbi_write_png(shot->fileName, shot->width, shot->height, 3, shot->pixels, shot->width * 3))
+		eprintwarn("Saved %s\n", shot->fileName);
+	else
+		eprinterr("Could not save %s\n", shot->fileName);
+
+	free(shot);
+
+	return 0;
+}
+
+static void WaitForScreenshot()
+{
+	if (s_screenshotThread)
+		SDL_WaitThread(s_screenshotThread, NULL);
+
+	s_screenshotThread = NULL;
+}
+
+// Saves the picture to the first free number in the folder.
+// Must be called when the picture is finished but not shown yet
+void PsyX_TakeScreenshot()
+{
+	static int number = 1;
+
+	const int width = g_windowWidth;
+	const int height = g_windowHeight;
+	FILE* fp;
+
+	// the one before has to be in the folder to see that its number is taken
+	WaitForScreenshot();
+
+	u_char* screen = (u_char*)malloc(width * height * 4);
+	ScreenshotData* shot = (ScreenshotData*)malloc(sizeof(ScreenshotData) + width * height * 3);
+
+	if (!screen || !shot)
+	{
+		eprinterr("Not enough memory for the screenshot\n");
+		free(screen);
+		free(shot);
+		return;
+	}
+
+	shot->width = width;
+	shot->height = height;
+
+#ifdef _WIN32
+	_mkdir(SCREENSHOT_FOLDER);
+#else
+	mkdir(SCREENSHOT_FOLDER, 0755);
+#endif
+
+	// don't write over the ones from before
+	for (;; number++)
+	{
+		snprintf(shot->fileName, sizeof(shot->fileName), SCREENSHOT_FOLDER "/SCREENSHOT_%03d.PNG", number);
+
+		fp = fopen(shot->fileName, "rb");
+
+		if (!fp)
+			break;
+
+		fclose(fp);
+	}
+
+	glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, screen);
+
+	// OpenGL starts from the bottom line, the file from the top one
+	u_char* dst = shot->pixels;
+
+	for (int y = height - 1; y >= 0; y--)
+	{
+		const u_char* src = screen + y * width * 4;
+
+		for (int x = 0; x < width; x++, src += 4, dst += 3)
+		{
+			dst[0] = src[0];
+			dst[1] = src[1];
+			dst[2] = src[2];
+		}
+	}
+
+	free(screen);
+
+	// packing the file takes a moment, don't hold up the game
+	s_screenshotThread = SDL_CreateThread(SaveScreenshotThread, "screenshot", shot);
+
+	if (!s_screenshotThread)
+		SaveScreenshotThread(shot);
+}
+#endif
+
 void PsyX_EndScene()
 {
 	if (!begin_scene_flag)
@@ -853,30 +969,18 @@ void PsyX_EndScene()
 	
 	GR_StoreFrameBuffer(activeDispEnv.disp.x, activeDispEnv.disp.y, activeDispEnv.disp.w, activeDispEnv.disp.h);
 
+#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
+	if (s_takeScreenshot)
+	{
+		s_takeScreenshot = 0;
+		PsyX_TakeScreenshot();
+	}
+#endif
+
 	GR_SwapWindow();
 	
 	SDL_Delay(0);
 }
-
-#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
-void PsyX_TakeScreenshot()
-{
-	u_char* pixels = (u_char*)malloc(g_windowWidth * g_windowHeight * 4);
-	
-#if defined(RENDERER_OGL)
-	glReadPixels(0, 0, g_windowWidth, g_windowHeight, GL_BGRA, GL_UNSIGNED_BYTE, pixels);
-#elif defined(RENDERER_OGLES)
-	glReadPixels(0, 0, g_windowWidth, g_windowHeight, GL_RGBA, GL_UNSIGNED_BYTE, pixels);	// FIXME: is that correct format?
-#endif
-
-	SDL_Surface* surface = SDL_CreateRGBSurfaceFrom(pixels, g_windowWidth, g_windowHeight, 8 * 4, g_windowWidth * 4, 0, 0, 0, 0);
-
-	SDL_SaveBMP(surface, "SCREENSHOT.BMP");
-	SDL_FreeSurface(surface);
-
-	free(pixels);
-}
-#endif
 
 void PsyX_Sys_DoDebugMouseMotion(int x, int y, int dx, int dy)
 {
@@ -927,8 +1031,7 @@ void PsyX_Sys_DoDebugKeys(int nKey, char down)
 #endif
 #if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
 		case SDL_SCANCODE_F12:
-			eprintwarn("Saving screenshot...\n");
-			PsyX_TakeScreenshot();
+			s_takeScreenshot = 1;	// at the end of the frame
 			break;
 #endif
 		case SDL_SCANCODE_F3:
@@ -1029,6 +1132,10 @@ void PsyX_Shutdown()
 {
 	if (!g_window)
 		return;
+
+#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
+	WaitForScreenshot();
+#endif
 
 	// quit vblank thread
 	if (g_intrThread)
